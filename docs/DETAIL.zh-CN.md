@@ -1,0 +1,99 @@
+# 启动分析（Boot meter）— 细节
+
+`dsh-boot-meter` 只回答一个问题，并且给出证据：**这次启动里，哪些插件行花掉了时间，我们有多确定？** 采集在宿主侧完成，展示在 Web 客户端。
+
+## 它做什么
+
+每次启动产出一条记录：
+
+- 进程启动的墙钟时间、DSH 版本、profile、平台、Node/Electron 版本、插件行总数；
+- 四个阶段时间点：进程启动（零点）、加载器开始、本插件的观测起点、就绪；
+- 每个插件行一条：id、模块名、短名、起止时间、自身耗时、等依赖耗时、状态、报错摘要、精度档位；
+- 关键链：真正把就绪时间往后推的那一串行；
+- 本插件在启动路径上的自身开销，以及就绪之后"组装记录"的耗时。
+
+仪表盘另外提供：KPI 行（本次总耗时对最近几次的中位数、最慢行、行计数、自身开销）、启动瀑布、Top-10 排行（自身/总耗时切换）、趋势图（总耗时折线 + 主要行的堆叠面积）、插件详情抽屉（历史、中位数、P90、等过哪些服务、最近报错、跳转到插件页）。
+
+## 怎么测的
+
+DSH 的加载器在同一个 tick 里为所有行创建 Entry 并**并发导入**。对每一行，Cordis 会派发：
+
+| 事件 | 本插件把它理解为 |
+|---|---|
+| `internal/plugin` | fiber 已创建 —— 该行"挂载"（模块已导入完） |
+| `internal/status` PENDING→LOADING | 它依赖的服务就绪，回调即将执行 |
+| `internal/status` LOADING→ACTIVE/FAILED | 回调（含返回的 Promise）已结束 |
+
+因此每一行都能拆成：
+
+```
+mountAt ──(waitMs)──▶ applyStartAt ──(ownMs)──▶ applyEndAt
+```
+
+`waitMs` 是等依赖，`ownMs` 是自身耗时。两端都来自事件时间戳，**不需要被测插件做任何配合**。
+
+中间那段（Node 的 ESM 解析与编译）无法归到某一行，只以 `blindWindowMs` 汇总：本插件能看见之前，加载器已经忙了多久。
+
+### 三档精度
+
+| 档位 | 何时 | 界面表现 |
+|---|---|---|
+| `exact` | 所有迁移都被观测到 | 实测条形 |
+| `partial` | 只有一端实测（本插件挂载时该行还在 LOADING 或 PENDING） | 有界的那一端用虚线收口 |
+| `estimated` | 本插件挂载前该行已 ACTIVE/FAILED | 斜纹窗口 `[加载器开始, 观测起点]` |
+
+**LOADING 中的行不会被当成"已结束"**：它的结束仍然会被测到，所以"早启动、慢完成"的插件不会丢。当只有一端是界时，`waitMs`/`ownMs` 给区间，不给点值。
+
+### 关键链
+
+只有**已解析的服务归属**才产生边（`provider → consumer`），数据来自活的注册表而不是声明里的 `inject`。从最后结束的行出发，沿"在消费者开始前就结束"的 provider 回溯。没有 provider 的行就是链的起点——"恰早一点结束"不是因果，**不做纯时间回溯**。链里含非精确行时，整条链标为估算，并用虚线段画出。
+
+## 数据与隐私
+
+- 存在本地 `$DSH_HOME/state/boot-meter/boots-<profile>.jsonl`，一行一次启动，最后一行最新；保留最新 `keep` 条。
+- 之后"页面已就绪"的时刻以 `{"kind":"patch",…}` **追加**一行，读取时合并，启动行本身永不重写。
+- `disabled` 行只存 `{id, name, status}`。
+- 不向任何地方发送数据；路由注册在 DSH 自己的 `/api` 通道上，只有 owner peer 能访问。
+- 不加提示词、不加工具、不改上下文、不写会话事件：模型看不到它。
+
+## 配置
+
+`keep`（50）、`slowThresholdMs`（300）、`regressionRatio`（1.5）。**不导出 Schemastery schema**：该包不在加载器的依赖图里，引入它等于给"被测的启动路径"增加模块求值。配置用纯 JS 归一，非法值回落默认并写进记录的 `notes`。
+
+## 路由
+
+| 路由 | 请求体 | 返回 |
+|---|---|---|
+| `POST /api/dsh-boot-meter/list` | `{}` 或 `{limit}` | `{ boots: BootSummary[], config, latest, current }` |
+| `POST /api/dsh-boot-meter/detail` | `{bootId?}` | 完整记录（省略则取最新） |
+| `POST /api/dsh-boot-meter/plugin` | `{id, limit?}` | 某个行的 `{ points[], stats, regression }` |
+| `POST /api/dsh-boot-meter/client-ready` | `{bootId, surface?}` | 追加"界面就绪"补丁行 |
+
+## 限制
+
+- **重组不是一次启动**：在已经提交就绪的进程里安装/重载本插件时，没有"启动"可测。这种挂载**不写记录**，等下一次真正启动。否则仪表盘会把进程运行时长当成启动耗时（这正是开发过程中实测发现并修掉的一个缺陷）。
+- **比本插件更早导入的行测不到**：它们的耗时只能给区间，并如实标注。把本 bundle 放在 `dsh.profile.bundles` 最前面可以让"精确"的行最多。
+- **模块导入耗时不可归因**：`blindWindowMs` 是诚实的聚合量，不是某个插件的数字。
+- **`interfaceReadyAt` 是宿主侧时刻**：宿主收到页面回报的瞬间，因此包含网络与渲染延迟；ACP profile 没有这个信号，记 `null`。
+- **同 profile 多进程**会写同一个文件：写入是单次 `appendFile`（实践中整行落盘），轮转是尽力而为；Windows 上 `rename` 被占用时降级为"本次不轮转"，不抛错。
+- **私有字段**：报错取 `fiber._error`，加载器锚点取 `loader.envData.startTime`；两处读取都有保护，未来 DSH 改结构只会让某个字段降级，不会让插件失败。
+- **单次样本**：一次启动只是一次观测。冷缓存、首次下载、杀毒扫描都会影响数字，请看中位数，不要看单次。
+
+## 实测开销
+
+| 项目 | 实测值 |
+|---|---|
+| `apply` + 全部生命周期回调 | **1.8–4.2 ms** 每次启动（281 行、11 次启动，DSH 0.3.0-rc.4 / Windows） |
+| 加载器需先导入的模块图 | 3 个小 ESM 文件（`lib/index.js`、`lib/config.js`、`lib/rows.js`），与其它约 280 个 entry 并发导入 |
+| 就绪后的记录组装 | 60–80 ms（`finalizeMs`），完全在启动路径之外 |
+| 存储 | 就绪后一次 `appendFile`，随后尽力轮转 |
+
+启用/停用的墙钟对比被启动方差淹没（14 次配对启动，总耗时 6.4s–10.1s，中位数差 74ms），因此本插件报告**自己的插桩开销**，不去声称一个它分辨不出来的墙钟差值。
+
+## 截图
+
+| 浅色 | 深色 |
+|---|---|
+| ![仪表盘（浅色）](screenshots/dashboard-light.png) | ![仪表盘（深色）](screenshots/dashboard-dark.png) |
+
+![插件页里的卡片](screenshots/plugins-card.png)

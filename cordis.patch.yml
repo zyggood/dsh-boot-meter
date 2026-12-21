@@ -1,0 +1,11 @@
+# dsh-boot-meter — one Host-only row, mounted as early as the profile allows.
+#
+# The row reads Loader/Fiber lifecycle events and writes one JSONL record per
+# boot after the launcher commits readiness. It registers no tool, changes no
+# prompt or context, and is invisible to the model.
+#
+# For the widest *exact* coverage, list this bundle first in your profile's
+# `dsh.profile.bundles`: rows imported before this one are only estimable.
+- insert:
+    - id: boot-meter
+      name: dsh-boot-meter

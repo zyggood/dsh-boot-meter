@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="36" height="36" viewBox="0 0 36 36" role="img" aria-label="Boot meter">
+  <title>Boot meter</title>
+  <!-- A stopwatch dial around three waterfall bars: one boot, measured per row. -->
+  <circle cx="18" cy="20" r="11.2" fill="none" stroke="#5B7A99" stroke-width="2.2"/>
+  <path d="M18 6.2v3.4" fill="none" stroke="#5B7A99" stroke-width="2.4" stroke-linecap="round"/>
+  <path d="M14.6 4.4h6.8" fill="none" stroke="#5B7A99" stroke-width="2.4" stroke-linecap="round"/>
+  <g stroke-linecap="round" stroke-width="2.4">
+    <path d="M12.6 15.6h4.2" stroke="#5B7A99"/>
+    <path d="M12.6 20h8.6" stroke="#4C7DFF"/>
+    <path d="M12.6 24.4h6.1" stroke="#5B7A99"/>
+  </g>
+</svg>
