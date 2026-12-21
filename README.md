@@ -1,5 +1,7 @@
 # Boot meter
 
+English | [中文](README.zh-CN.md)
+
 Records how long every DeepSeek Harness boot takes, which plugin rows spent
 that time, and whether a plugin got slower — then shows it as a waterfall
 dashboard in the sidebar.
