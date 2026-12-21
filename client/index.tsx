@@ -17,6 +17,7 @@ import zh from '../locale/zh.json'
 import { PanelIcon } from './Icon'
 import { MiniCard } from './MiniCard'
 import { makeDashboard } from './Dashboard'
+import { CLIENT_INJECT, createPluginsOpener, type PluginNavigationFace } from './nav'
 import { STYLES } from './styles'
 
 /** Locale namespace owned by this plugin. */
@@ -48,8 +49,11 @@ interface ClientContext {
     register(namespace: string, dictionaries: Record<string, Record<string, string>>): () => void
     bind(namespace: string): (key: string, params?: Record<string, string | number>) => string
   }
+  /** Waits for services that may appear after this module applies. */
+  inject(names: string[], callback: (scoped: any) => void): unknown
+  /** Panel selection; declared in `inject`, so it resolves. */
+  layout: { selectPanel(id: string | null): void }
   effect(effect: () => () => void, label?: string): unknown
-  layout?: { selectPanel(id: string): void }
 }
 
 /**
@@ -75,12 +79,28 @@ function apply(ctx: ClientContext): void {
   ctx.effect(() => ctx.locale.register(NS, DICTS), 'boot-meter: dictionaries')
 
   const t = ctx.locale.bind(NS)
-  const Dashboard = makeDashboard(ctx, t)
+
+  /**
+   * The Plugins page provides `pluginNavigation` when it mounts, which can be
+   * after this module; `ctx.inject` is the only legal way to read it.
+   */
+  let pluginNavigation: PluginNavigationFace | null = null
+  ctx.inject(['pluginNavigation'], (scoped: { pluginNavigation: PluginNavigationFace }) => {
+    pluginNavigation = scoped.pluginNavigation
+  })
+  const openPlugins = createPluginsOpener({
+    layout: ctx.layout,
+    navigation: () => pluginNavigation,
+    onFailure: error => {
+      console.warn('[dsh-boot-meter] could not open the Plugins page', error)
+    },
+  })
+  const Dashboard = makeDashboard(t, openPlugins)
 
   /** Open this plugin's full page, degrading to a no-op when it is not mounted. */
   const openDashboard = (): void => {
     try {
-      ctx.layout?.selectPanel(PACKAGE_NAME)
+      ctx.layout.selectPanel(PACKAGE_NAME)
     } catch {
       // The panel is registered right below; a failure here means the layout
       // service is not ready yet, and the sidebar entry is one click away.
@@ -109,7 +129,10 @@ declare const module: { exports: ClientModule }
 
 const clientModule: ClientModule = {
   name: PACKAGE_NAME,
-  inject: ['slots', 'locale'],
+  // `layout` is mandatory here: both the sidebar entry and the drawer's
+  // "open the Plugins page" action go through it. Without it in this list,
+  // cordis refuses the property read and the button silently does nothing.
+  inject: [...CLIENT_INJECT],
   apply,
 }
 

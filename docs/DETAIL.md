@@ -23,7 +23,14 @@ The dashboard adds: a KPI row (total vs the median of recent boots, slowest
 row, row counts, own cost), the boot waterfall, a Top-10 ranking switchable
 between own and total time, a trend chart (boot total line plus a stacked area
 of the heaviest rows), and a per-row drawer with history, median, P90, the
-services it waited for, recent errors and a jump to the plugins page.
+services it waited for, recent errors and a jump to that bundle's page under
+Plugins — through the Plugin Manager's `pluginNavigation` when it is mounted,
+otherwise the Plugins panel — which also closes the drawer. The
+waterfall can also narrow to official rows — `@deepseek-ai/` bundles plus cordis'
+`cordis:*` framework rows — or to third-party rows, and
+order them by boot order, own time, total time, dependency wait or name; the
+drawer starts below the desktop caption and closes when the page outside it is
+pressed.
 
 ## How it measures
 

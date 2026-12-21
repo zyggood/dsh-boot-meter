@@ -134,7 +134,10 @@ test('a real boot writes one record with the observed row timings', async () => 
   assert.ok(row.mountAt >= 0)
   assert.ok(row.applyStartAt >= row.mountAt)
   assert.ok(row.applyEndAt >= row.applyStartAt)
-  assert.equal(row.ownMs, Math.round((row.applyEndAt - row.applyStartAt) * 10) / 10)
+  // Each stored time is rounded on its own, so subtracting the two rounded
+  // endpoints can differ from the separately rounded own duration by 0.1ms.
+  const ownFromStored = Math.round((row.applyEndAt - row.applyStartAt) * 10) / 10
+  assert.ok(Math.abs(row.ownMs - ownFromStored) <= 0.1, `${row.ownMs} vs ${ownFromStored}`)
   assert.ok(record.phases.observedFrom >= 0)
   assert.ok(record.phases.ready >= record.phases.observedFrom)
   assert.equal(record.phases.ready >= 0, true)
@@ -181,5 +184,66 @@ test('an embedding host without appReady falls back to Loader settlement', async
   const [record] = (await readFile(file, 'utf8')).trim().split('\n').map(line => JSON.parse(line))
   assert.equal(record.phases.ready >= 0, true)
   assert.equal(record.notes.some(note => note.includes('appReady was unavailable')), true)
+  dispose()
+})
+
+test('an entry with no fiber at snapshot time keeps uid, inject, and critical path edges once mounted', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'boot-meter-null-fiber-'))
+  const provider = {
+    id: 'include:provider',
+    options: { name: '@example/dsh-provider' },
+    disabled: false,
+    ctx: {},
+    fiber: { state: 0, uid: 1, inject: {}, parent: undefined },
+  }
+  provider.ctx = { fiber: provider.fiber }
+  provider.fiber.entry = provider
+  provider.fiber.parent = provider.ctx
+
+  const consumer = {
+    id: 'include:consumer',
+    options: { name: '@example/dsh-consumer' },
+    disabled: false,
+    ctx: {},
+    fiber: null,
+  }
+  consumer.ctx = { fiber: null }
+
+  const { ctx, dispose } = makeContext({ directory, entries: [provider, consumer], ready: 'async' })
+  ctx.reflect.store = {
+    [Symbol('myService')]: { name: 'myService', ctx: { fiber: { entry: provider } } },
+  }
+  apply(ctx, {})
+
+  // Provider activates first.
+  provider.fiber.state = 1
+  ctx.fire('internal/status', provider.fiber)
+  provider.fiber.state = 2
+  ctx.fire('internal/status', provider.fiber)
+
+  // Consumer's fiber is created later with uid and inject.
+  const consumerFiber = {
+    state: 0,
+    uid: 42,
+    inject: { myService: {} },
+    entry: consumer,
+    parent: consumer.ctx,
+  }
+  consumer.fiber = consumerFiber
+  consumer.ctx.fiber = consumerFiber
+  ctx.fire('internal/plugin', consumerFiber)
+  consumerFiber.state = 1
+  ctx.fire('internal/status', consumerFiber)
+  consumerFiber.state = 2
+  ctx.fire('internal/status', consumerFiber)
+
+  const file = join(directory, 'state', 'boot-meter', 'boots-test-profile.jsonl')
+  assert.ok(await until(() => existsSync(file)), 'a record must be written after readiness')
+  const [record] = (await readFile(file, 'utf8')).trim().split('\n').map(line => JSON.parse(line))
+  const row = record.rows.find(candidate => candidate.id === 'include:consumer')
+  assert.ok(row !== undefined)
+  assert.equal(row.uid, 42)
+  assert.deepEqual(row.inject, ['myService'])
+  assert.deepEqual(record.criticalPath, ['include:consumer', 'include:provider'])
   dispose()
 })

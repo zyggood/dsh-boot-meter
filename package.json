@@ -38,7 +38,7 @@
   },
   "scripts": {
     "build": "tsdown",
-    "test": "node --test test/*.test.js",
+    "test": "node --test test/*.test.js test/*.test.mjs",
     "mock": "node scripts/mock-boots.mjs",
     "typecheck": "tsc --noEmit -p tsconfig.json"
   },

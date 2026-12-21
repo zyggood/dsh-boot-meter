@@ -52,6 +52,7 @@
     "detail.errors": "Recent errors",
     "detail.noErrors": "No errors recorded.",
     "detail.openPlugins": "Open the plugins page",
+    "detail.openPluginsFailed": "Could not open the Plugins page. Open it from the sidebar.",
     "detail.regression": "{times}× its median — got slower",
     "detail.noData": "No history for this row yet.",
     "detail.close": "Close",
@@ -84,6 +85,17 @@
     "critical.estimated": "This chain includes an estimated row; its upper segment is a bound, not a measurement.",
     "critical.none": "No chain could be resolved for this boot.",
     "waterfall.scaleLinear": "1:1",
-    "waterfall.scaleSqrt": "Compressed"
+    "waterfall.scaleSqrt": "Compressed",
+    "filter.label": "Row set",
+    "filter.all": "All",
+    "filter.official": "Official",
+    "filter.third": "Third-party",
+    "filter.empty": "No measurable rows in this scope.",
+    "sort.label": "Sort",
+    "sort.boot": "Boot order",
+    "sort.own": "Own time",
+    "sort.total": "Total time",
+    "sort.wait": "Dependency wait",
+    "sort.name": "Name"
   }
 }

@@ -173,3 +173,12 @@ test('countRows and worstPrecision summarize a mixed boot', () => {
   })
   assert.equal(worstPrecision(rows), 'estimated')
 })
+
+test('waitRange for an estimated or LOADING-takeover row spans the full observer window', () => {
+  const settled = rowFromEntry(entry('include:early', { state: FIBER_STATE.ACTIVE }), context)
+  assert.deepEqual(rowTiming(settled).waitRange, { min: 0, max: OBSERVER - LOADER_START })
+
+  const loading = rowFromEntry(entry('include:loading', { state: FIBER_STATE.LOADING }), context)
+  observeApplyEnd(loading, OBSERVER + 50, false)
+  assert.deepEqual(rowTiming(loading).waitRange, { min: 0, max: OBSERVER - LOADER_START })
+})

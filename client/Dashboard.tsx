@@ -10,13 +10,28 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 
 import { BootMeterError, fetchDetail, fetchList, fetchPlugin, reportClientReady } from './api'
 import { Kpis, Ranking, Sparkline, Trend, Waterfall, type TFn } from './charts'
-import type { BootRecord, BootSummary, ListAnswer, PluginAnswer, RowLike } from './model'
+import type { BootRecord, BootSummary, ListAnswer, PluginAnswer, RowLike, RowScope, RowSort } from './model'
 import { clockOf, formatDuration, formatMs, markdownReport, rowOwn, rowTotal, stampOf } from './model'
 
 /** Slots this page is registered into, shared with `index.tsx`. */
 export const PANEL_ID = 'dsh-boot-meter'
-const PACKAGE_NAME = 'dsh-boot-meter'
 const TREND_BOOTS = 6
+const VIEW_KEY = 'dsh-boot-meter.view'
+
+/** Remember the last row filter and ordering, so reopening the panel feels stable. */
+function storedView(): { scope: RowScope; sort: RowSort } {
+  const fallback: { scope: RowScope; sort: RowSort } = { scope: 'all', sort: 'boot' }
+  try {
+    const raw = localStorage.getItem(VIEW_KEY)
+    if (raw === null) return fallback
+    const parsed = JSON.parse(raw) as { scope?: string; sort?: string }
+    const scope: RowScope = parsed.scope === 'official' || parsed.scope === 'third' ? parsed.scope : 'all'
+    const sort: RowSort = parsed.sort === 'own' || parsed.sort === 'total' || parsed.sort === 'wait' || parsed.sort === 'name' ? parsed.sort : 'boot'
+    return { scope, sort }
+  } catch {
+    return fallback
+  }
+}
 
 type PageState =
   | { kind: 'loading' }
@@ -24,20 +39,33 @@ type PageState =
   | { kind: 'ready'; list: ListAnswer; boots: BootRecord[]; record: BootRecord | null }
 
 /**
- * Build the page component around the client context, so the drawer's
- * "open the plugins page" action can reach `ctx.layout`.
- * @param ctx - the client plugin context.
+ * Build the page component around the navigation the client module supplies.
  * @param t - the bound translate function.
+ * @param openPlugins - hands one package name to the Plugins page; `false`
+ * when the app refused, so the drawer can say so instead of closing silently.
  * @returns the page component.
  */
-export function makeDashboard(ctx: any, t: TFn): () => JSX.Element {
+export function makeDashboard(t: TFn, openPlugins: (packageName: string) => boolean): () => JSX.Element {
   return function DashboardPage(): JSX.Element {
     const [state, setState] = useState<PageState>({ kind: 'loading' })
     const [selectedId, setSelectedId] = useState<string | null>(null)
     const [row, setRow] = useState<RowLike | null>(null)
     const [history, setHistory] = useState<{ status: 'idle' | 'loading' | 'ready' | 'error'; value: PluginAnswer | null }>({ status: 'idle', value: null })
     const [notice, setNotice] = useState<string | null>(null)
+    const [initialView] = useState(storedView)
+    const [scope, setScope] = useState<RowScope>(initialView.scope)
+    const [sort, setSort] = useState<RowSort>(initialView.sort)
     const abortRef = useRef<AbortController | null>(null)
+    const detailAbortRef = useRef<AbortController | null>(null)
+    const pluginAbortRef = useRef<AbortController | null>(null)
+    const drawerRef = useRef<HTMLElement | null>(null)
+
+    const closeDrawer = useCallback(() => {
+      pluginAbortRef.current?.abort()
+      pluginAbortRef.current = null
+      setRow(null)
+      setSelectedId(null)
+    }, [])
 
     const load = useCallback(async (wantedBootId?: string) => {
       abortRef.current?.abort()
@@ -47,10 +75,16 @@ export function makeDashboard(ctx: any, t: TFn): () => JSX.Element {
       try {
         const list = await fetchList(controller.signal)
         const ids = list.boots.slice(0, TREND_BOOTS).map(entry => entry.bootId)
-        const details = await Promise.all(ids.map(id => fetchDetail(id, controller.signal).catch(() => null)))
+        const extraPromise = wantedBootId !== undefined && !ids.includes(wantedBootId)
+          ? fetchDetail(wantedBootId, controller.signal).catch(() => null)
+          : Promise.resolve(null)
+        const [details, extraTarget] = await Promise.all([
+          Promise.all(ids.map(id => fetchDetail(id, controller.signal).catch(() => null))),
+          extraPromise,
+        ])
         const boots = details.filter((entry): entry is BootRecord => entry !== null)
         const target = wantedBootId !== undefined
-          ? boots.find(entry => entry.bootId === wantedBootId) ?? boots[0]
+          ? extraTarget ?? boots.find(entry => entry.bootId === wantedBootId) ?? boots[0]
           : boots[0]
         setState({ kind: 'ready', list, boots, record: target ?? null })
         if (target !== undefined) reportClientReady(list.current ?? list.latest ?? target.bootId)
@@ -63,31 +97,46 @@ export function makeDashboard(ctx: any, t: TFn): () => JSX.Element {
 
     useEffect(() => {
       void load()
-      return () => abortRef.current?.abort()
+      return () => {
+        abortRef.current?.abort()
+        detailAbortRef.current?.abort()
+        pluginAbortRef.current?.abort()
+      }
     }, [load])
 
     const onSelectBoot = useCallback(async (bootId: string) => {
       if (state.kind !== 'ready') return
+      detailAbortRef.current?.abort()
+      detailAbortRef.current = null
       const cached = state.boots.find(entry => entry.bootId === bootId)
       if (cached !== undefined) {
-        setState({ ...state, record: cached })
+        setState(prev => (prev.kind === 'ready' ? { ...prev, record: cached } : prev))
         return
       }
+      const controller = new AbortController()
+      detailAbortRef.current = controller
       try {
-        const record = await fetchDetail(bootId)
-        setState({ ...state, record })
-      } catch {
+        const record = await fetchDetail(bootId, controller.signal)
+        setState(prev => (prev.kind === 'ready' ? { ...prev, record } : prev))
+      } catch (error) {
+        if ((error as Error)?.name === 'AbortError') return
         setNotice(t('state.error.body'))
       }
     }, [state, t])
 
     const onSelectRow = useCallback((selected: RowLike) => {
+      pluginAbortRef.current?.abort()
+      const controller = new AbortController()
+      pluginAbortRef.current = controller
       setSelectedId(selected.id)
       setRow(selected)
       setHistory({ status: 'loading', value: null })
-      fetchPlugin(selected.id)
+      fetchPlugin(selected.id, controller.signal)
         .then(value => setHistory({ status: 'ready', value }))
-        .catch(() => setHistory({ status: 'error', value: null }))
+        .catch((error: unknown) => {
+          if ((error as Error)?.name === 'AbortError') return
+          setHistory({ status: 'error', value: null })
+        })
     }, [])
 
     const exportJson = useCallback(() => {
@@ -115,13 +164,37 @@ export function makeDashboard(ctx: any, t: TFn): () => JSX.Element {
       if (row === null) return
       const onKey = (event: KeyboardEvent): void => {
         if (event.key === 'Escape') {
-          setRow(null)
-          setSelectedId(null)
+          closeDrawer()
         }
       }
       window.addEventListener('keydown', onKey)
       return () => window.removeEventListener('keydown', onKey)
-    }, [row])
+    }, [row, closeDrawer])
+
+    useEffect(() => {
+      try {
+        localStorage.setItem(VIEW_KEY, JSON.stringify({ scope, sort }))
+      } catch {
+        // Private mode or a full quota: the current choice still applies to this page.
+      }
+    }, [scope, sort])
+
+    useEffect(() => {
+      if (row === null) return
+      /**
+       * Close on a press outside the drawer. Rows are exempt: pressing one
+       * should switch the drawer to that row, not close and reopen it.
+       */
+      const onPointerDown = (event: PointerEvent): void => {
+        const target = event.target
+        if (!(target instanceof Element)) return
+        if (drawerRef.current?.contains(target) === true) return
+        if (target.closest('.bm-wf-row, .bm-wf-label, .bm-rank-row') !== null) return
+        closeDrawer()
+      }
+      document.addEventListener('pointerdown', onPointerDown, true)
+      return () => document.removeEventListener('pointerdown', onPointerDown, true)
+    }, [row, closeDrawer])
 
     if (state.kind === 'loading') {
       return (
@@ -202,7 +275,7 @@ export function makeDashboard(ctx: any, t: TFn): () => JSX.Element {
 
           {notice !== null && <div className="bm-alert">{notice}</div>}
 
-          <Kpis record={record} history={boots} t={t} ratio={config.regressionRatio} formatDelta={ms => (ms >= 0 ? '+' : '-') + formatDuration(Math.abs(ms))} />
+          <Kpis record={record} history={list.boots.slice(0, 11)} t={t} ratio={config.regressionRatio} formatDelta={ms => (ms >= 0 ? '+' : '-') + formatDuration(Math.abs(ms))} />
 
           <div className="bm-card">
             <Waterfall
@@ -211,6 +284,10 @@ export function makeDashboard(ctx: any, t: TFn): () => JSX.Element {
               threshold={config.slowThresholdMs}
               critical={critical}
               selectedId={selectedId}
+              scope={scope}
+              sort={sort}
+              onScope={setScope}
+              onSort={setSort}
               onSelect={onSelectRow}
             />
             <div className="bm-card-head" style={{ paddingTop: 0 }}>
@@ -223,7 +300,7 @@ export function makeDashboard(ctx: any, t: TFn): () => JSX.Element {
 
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: 14 }}>
             <div className="bm-card" style={{ gridColumn: 'span 1' }}>
-              <Ranking rows={record.rows} t={t} threshold={config.slowThresholdMs} critical={critical} selectedId={selectedId} onSelect={onSelectRow} />
+              <Ranking rows={record.rows} t={t} threshold={config.slowThresholdMs} critical={critical} selectedId={selectedId} scope={scope} onSelect={onSelectRow} />
             </div>
             <div className="bm-card">
               <Trend boots={boots} t={t} />
@@ -237,7 +314,7 @@ export function makeDashboard(ctx: any, t: TFn): () => JSX.Element {
           )}
         </div>
 
-        <aside className={`bm-drawer${row === null ? '' : ' open'}`} aria-hidden={row === null}>
+        <aside className={`bm-drawer${row === null ? '' : ' open'}`} aria-hidden={row === null} ref={drawerRef}>
           {row !== null && (
             <RowDrawer
               row={row}
@@ -246,13 +323,16 @@ export function makeDashboard(ctx: any, t: TFn): () => JSX.Element {
               t={t}
               threshold={config.slowThresholdMs}
               ratio={config.regressionRatio}
-              onClose={() => { setRow(null); setSelectedId(null) }}
+              onClose={closeDrawer}
               onOpenPlugins={() => {
-                try {
-                  ctx.layout.selectPanel('plugins')
-                } catch {
-                  setNotice(t('detail.openPlugins'))
+                // Navigating away unmounts this page; dismissing the drawer
+                // first keeps it from covering the Plugins page when the host
+                // leaves the panel mounted underneath.
+                if (openPlugins(row.name)) {
+                  closeDrawer()
+                  return
                 }
+                setNotice(t('detail.openPluginsFailed'))
               }}
             />
           )}

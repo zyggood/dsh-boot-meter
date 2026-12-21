@@ -75,6 +75,17 @@ test('pluginHistory collects one point per boot and detects a regression', () =>
   assert.equal(history.regression.verdict, 'regression')
 })
 
+test('pluginHistory respects a custom regressionRatio', () => {
+  const records = [
+    { bootId: 'b3', startedAt: '2026-12-21T02:00:00.000Z', phases: { ready: 900 }, rows: [row('x', 180)] },
+    { bootId: 'b2', startedAt: '2026-12-21T01:00:00.000Z', phases: { ready: 800 }, rows: [row('x', 100)] },
+    { bootId: 'b1', startedAt: '2026-12-21T00:00:00.000Z', phases: { ready: 700 }, rows: [row('x', 100)] },
+  ]
+  assert.equal(pluginHistory(records, 'x', 1.5).regression.verdict, 'regression')
+  assert.equal(pluginHistory(records, 'x', 2.0).regression.verdict, 'slower')
+  assert.equal(pluginHistory(records, 'x').regression.verdict, 'regression')
+})
+
 test('pluginHistory matches by module name and reports no history honestly', () => {
   const records = [{ bootId: 'b1', startedAt: '2026-12-21T00:00:00.000Z', phases: { ready: 500 }, rows: [row('x', 10)] }]
   assert.ok(pluginHistory(records, '@deepseek-ai/x') !== null)

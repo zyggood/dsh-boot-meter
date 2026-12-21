@@ -7,7 +7,7 @@
   "client": {
     "panel.title": "启动分析",
     "page.title": "启动分析",
-    "page.subtitle": "这次启动的毫秒花在哪了。",
+    "page.subtitle": "这次启动的时间花在哪了。",
     "kpi.total": "本次启动",
     "kpi.totalHint": "从进程启动到 launcher 提交就绪。",
     "kpi.compared": "对比 {count} 次启动的中位数",
@@ -52,6 +52,7 @@
     "detail.errors": "最近的报错",
     "detail.noErrors": "没有记录到报错。",
     "detail.openPlugins": "打开插件页面",
+    "detail.openPluginsFailed": "无法打开插件页面，请从左侧栏打开。",
     "detail.regression": "是其中位数的 {times} 倍——变慢了",
     "detail.noData": "这个插件还没有历史记录。",
     "detail.close": "关闭",
@@ -84,6 +85,17 @@
     "critical.estimated": "这条链里包含估算行，上半段是上界而不是测量值。",
     "critical.none": "这次启动没能解析出关键路径。",
     "waterfall.scaleLinear": "线性",
-    "waterfall.scaleSqrt": "压缩"
+    "waterfall.scaleSqrt": "压缩",
+    "filter.label": "插件范围",
+    "filter.all": "全部",
+    "filter.official": "官方",
+    "filter.third": "第三方",
+    "filter.empty": "这个范围里没有可测量的插件行。",
+    "sort.label": "排序",
+    "sort.boot": "启动顺序",
+    "sort.own": "自身耗时",
+    "sort.total": "总耗时",
+    "sort.wait": "等依赖",
+    "sort.name": "名称"
   }
 }

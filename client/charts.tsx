@@ -11,10 +11,12 @@
  */
 import { useEffect, useMemo, useRef, useState } from 'react'
 
-import type { BootRecord, RowLike, ScaleMode } from './model'
+import type { BootRecord, BootSummary, RowLike, ScaleMode } from './model'
 import {
+  compare,
   formatDuration,
   formatMs,
+  inScope,
   median,
   niceTicks,
   rowApplyStart,
@@ -26,6 +28,9 @@ import {
   rowWait,
   scaleOf,
   trendSeries,
+  waterfallRows,
+  type RowScope,
+  type RowSort,
 } from './model'
 
 /** Translate function shape shared by every component. */
@@ -80,21 +85,22 @@ const INTERFACE_WINDOW_MS = 60_000
  */
 export function Kpis(props: {
   record: BootRecord
-  history: readonly BootRecord[]
+  history: readonly BootSummary[]
   t: TFn
   ratio: number
   formatDelta: (ms: number) => string
 }): JSX.Element {
   const { record, history, t, ratio, formatDelta } = props
-  const totals = history.map(entry => entry.totalMs).filter((value): value is number => typeof value === 'number')
-  const baseline = median(totals.filter((_, index) => index > 0)) ?? median(totals)
-  const delta = typeof record.totalMs === 'number' && baseline !== null && history.length > 1
-    ? { ms: record.totalMs - baseline, factor: record.totalMs / baseline }
-    : null
-  const arrow = delta === null ? null : delta.ms > 0 ? 'up' : delta.ms < 0 ? 'down' : 'flat'
+  const priorTotals = history
+    .filter(entry => entry.bootId !== record.bootId)
+    .slice(0, 10)
+    .map(entry => entry.totalMs)
+    .filter((value): value is number => typeof value === 'number' && Number.isFinite(value))
+  const baseline = median(priorTotals)
+  const delta = compare(record.totalMs, baseline, ratio)
+  const arrow = delta === null ? null : delta.deltaMs > 0 ? 'up' : delta.deltaMs < 0 ? 'down' : 'flat'
   const slowest = record.slowest?.[0]
   const counts = record.counts ?? {}
-  const verdict = delta === null ? null : delta.factor > Math.max(1.05, ratio) ? 'regression' : delta.factor > 1.05 ? 'slower' : delta.factor < 0.95 ? 'faster' : 'same'
 
   return (
     <div className="bm-kpis">
@@ -103,12 +109,12 @@ export function Kpis(props: {
         <div className="bm-kpi-value bm-mono">
           {formatDuration(record.totalMs)}
           {arrow !== null && delta !== null
-            ? <span className={`bm-delta ${arrow}`} title={t(`delta.${verdict ?? 'same'}`)}>{arrow === 'up' ? '↑' : arrow === 'down' ? '↓' : '↔'} {formatDelta(delta.ms)}</span>
+            ? <span className={`bm-delta ${arrow}`} title={t(`delta.${delta.verdict}`)}>{arrow === 'up' ? '↑' : arrow === 'down' ? '↓' : '↔'} {formatDelta(delta.deltaMs)}</span>
             : null}
         </div>
         <div className="bm-kpi-hint">
           {delta !== null
-            ? t('kpi.compared', { count: Math.max(1, totals.length - 1) })
+            ? t('kpi.compared', { count: priorTotals.length })
             : t('kpi.totalHint')}
         </div>
       </div>
@@ -194,14 +200,22 @@ export function Waterfall(props: {
   threshold: number
   critical: Set<string>
   selectedId: string | null
+  scope: RowScope
+  sort: RowSort
+  onScope: (scope: RowScope) => void
+  onSort: (sort: RowSort) => void
   onSelect: (row: RowLike) => void
 }): JSX.Element {
-  const { record, t, threshold, critical, selectedId, onSelect } = props
+  const { record, t, threshold, critical, selectedId, scope, sort, onScope, onSort, onSelect } = props
   const [mode, setMode] = useState<ScaleMode>('linear')
   const [hover, setHover] = useState<{ row: RowLike; left: number; top: number } | null>(null)
   const trackRef = useRef<HTMLDivElement>(null)
+  const rootRef = useRef<HTMLDivElement>(null)
   const width = useWidth(trackRef)
-  const rows = useMemo(() => record.rows.filter(row => row.status !== 'disabled' && rowEnd(row) !== null), [record])
+  const rows = useMemo(() => waterfallRows(record.rows, { scope, sort }), [record, scope, sort])
+  useEffect(() => {
+    setHover(null)
+  }, [record, scope, sort])
   const max = Math.max(1, record.totalMs ?? 0)
   const pos = scaleOf(mode, max)
   const ticks = niceTicks(max, 5)
@@ -209,12 +223,42 @@ export function Waterfall(props: {
 
   const x = (value: number): number => pos(value) * Math.max(0, width)
 
+  /** Place the floating tooltip beside the pointer, in page-relative pixels. */
+  const placeTip = (clientX: number, clientY: number, row: RowLike): void => {
+    const box = rootRef.current?.getBoundingClientRect()
+    if (box === undefined) return
+    const maxLeft = Math.max(4, (rootRef.current?.clientWidth ?? 0) - 296)
+    setHover({
+      row,
+      left: Math.max(4, Math.min(clientX - box.left + 12, maxLeft)),
+      top: Math.max(4, clientY - box.top + 14),
+    })
+  }
+
   return (
-    <div className="bm-wf">
+    <div className="bm-wf" ref={rootRef}>
       <div className="bm-card-head">
         <div className="bm-card-title">{t('waterfall.title')}</div>
         <div className="bm-card-hint">{t('waterfall.hint')}</div>
         <div className="bm-card-tools">
+          <div className="bm-seg" role="group" aria-label={t('filter.label')}>
+            {(['all', 'official', 'third'] as const).map(value => (
+              <button key={value} type="button" aria-pressed={scope === value} onClick={() => onScope(value)}>
+                {t(`filter.${value}`)}
+              </button>
+            ))}
+          </div>
+          <select
+            className="bm-select"
+            value={sort}
+            onChange={event => onSort(event.target.value as RowSort)}
+            aria-label={t('sort.label')}
+            title={t('sort.label')}
+          >
+            {(['boot', 'own', 'total', 'wait', 'name'] as const).map(value => (
+              <option key={value} value={value}>{t(`sort.${value}`)}</option>
+            ))}
+          </select>
           <div className="bm-legend">
             <span className="bm-chip wait">{t('waterfall.wait')}</span>
             <span className="bm-chip">{t('waterfall.own')}</span>
@@ -227,122 +271,117 @@ export function Waterfall(props: {
           </div>
         </div>
       </div>
-      <div className="bm-wf-scroll">
-        <div className="bm-wf-grid">
-          <div className="bm-wf-labels" aria-hidden="true">
-            <div style={{ height: AXIS_H }} />
-            {rows.map(row => (
-              <div
-                key={row.id}
-                className={`bm-wf-label${critical.has(row.id) ? ' critical' : ''}${row.precision === 'estimated' ? ' estimated' : ''}`}
-                title={row.name}
-              >
-                <i className="bm-wf-dot" />
-                <span>{row.short}</span>
-              </div>
-            ))}
-          </div>
-          <div className="bm-wf-track" ref={trackRef}>
-            <svg width={Math.max(1, width)} height={AXIS_H + Math.max(ROW_H, height)} role="img" aria-label={t('waterfall.title')}>
-              <g>
-                {ticks.map(tick => (
-                  <g key={tick}>
-                    <line className={tick === 0 ? 'bm-wf-tick' : 'bm-wf-gridline'} x1={x(tick)} x2={x(tick)} y1={AXIS_H - 4} y2={AXIS_H + height} />
-                    <text className="bm-wf-mark" x={x(tick)} y={AXIS_H - 8} textAnchor={tick === 0 ? 'start' : 'middle'}>{formatMs(tick)}</text>
-                  </g>
+          <div className="bm-wf-scroll">
+            {rows.length === 0 && <div className="bm-card-hint" style={{ padding: '2px 14px 12px' }}>{t('filter.empty')}</div>}
+            <div className="bm-wf-grid" style={rows.length === 0 ? { display: 'none' } : undefined}>
+              <div className="bm-wf-labels">
+                <div style={{ height: AXIS_H }} />
+                {rows.map(row => (
+                  <div
+                    key={row.id}
+                    className={`bm-wf-label${critical.has(row.id) ? ' critical' : ''}${row.precision === 'estimated' ? ' estimated' : ''}${selectedId === row.id ? ' active' : ''}`}
+                    title={row.name}
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => onSelect(row)}
+                    onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onSelect(row) } }}
+                  >
+                    <i className="bm-wf-dot" />
+                    <span>{row.short}</span>
+                  </div>
                 ))}
-                {record.phases?.loaderStart !== null && record.phases?.loaderStart !== undefined && (
+              </div>
+              <div className="bm-wf-track" ref={trackRef}>
+                <svg width={Math.max(1, width)} height={AXIS_H + Math.max(ROW_H, height)} role="img" aria-label={t('waterfall.title')}>
                   <g>
-                    <line className="bm-wf-now" x1={x(record.phases.loaderStart)} x2={x(record.phases.loaderStart)} y1={AXIS_H - 4} y2={AXIS_H + height} />
-                    <text className="bm-wf-mark" x={x(record.phases.loaderStart) + 4} y={AXIS_H + 8}>{t('waterfall.loaderStart')}</text>
-                  </g>
-                )}
-              </g>
-              {rows.map((row, index) => {
-                const y = AXIS_H + index * ROW_H
-                const segments = segmentsOf(row)
-                const isCritical = critical.has(row.id)
-                return (
-                  <g key={row.id} className={`bm-wf-row${selectedId === row.id ? ' active' : ''}`}>
-                    <rect
-                      className="bm-wf-hit"
-                      x={0}
-                      y={y}
-                      width={Math.max(1, width)}
-                      height={ROW_H}
-                      fill="transparent"
-                      style={{ cursor: 'pointer' }}
-                      onClick={() => onSelect(row)}
-                      onMouseEnter={event => {
-                        const box = trackRef.current?.getBoundingClientRect()
-                        const owner = (event.currentTarget as SVGRectElement).ownerSVGElement?.getBoundingClientRect()
-                        setHover({ row, left: (box?.left ?? 0), top: (owner?.top ?? 0) + y })
-                      }}
-                      onMouseMove={event => {
-                        const owner = (event.currentTarget as SVGRectElement).ownerSVGElement?.getBoundingClientRect()
-                        const box = trackRef.current?.getBoundingClientRect()
-                        if (owner === undefined || box === undefined) return
-                        setHover({ row, left: box.left + event.clientX - owner.left + 12, top: owner.top + y - 8 })
-                      }}
-                      onMouseLeave={() => setHover(null)}
-                    />
-                    {row.precision === 'estimated' && (
-                      <rect
-                        className="bm-wf-bar"
-                        x={x(rowMountWindow(row)[0])}
-                        y={y + ROW_H / 2 - 3}
-                        width={Math.max(2, x(rowEnd(row) ?? 0) - x(rowMountWindow(row)[0]))}
-                        height={6}
-                        rx={3}
-                        fill="url(#bm-hatch)"
-                        stroke="var(--dsw-alias-label-tertiary, #8a8a8e)"
-                        strokeWidth={0.8}
-                        strokeDasharray="3 2"
-                      />
+                    {ticks.map(tick => (
+                      <g key={tick}>
+                        <line className={tick === 0 ? 'bm-wf-tick' : 'bm-wf-gridline'} x1={x(tick)} x2={x(tick)} y1={AXIS_H - 4} y2={AXIS_H + height} />
+                        <text className="bm-wf-mark" x={x(tick)} y={AXIS_H - 8} textAnchor={tick === 0 ? 'start' : 'middle'}>{formatMs(tick)}</text>
+                      </g>
+                    ))}
+                    {record.phases?.loaderStart !== null && record.phases?.loaderStart !== undefined && (
+                      <g>
+                        <line className="bm-wf-now" x1={x(record.phases.loaderStart)} x2={x(record.phases.loaderStart)} y1={AXIS_H - 4} y2={AXIS_H + height} />
+                        <text className="bm-wf-mark" x={x(record.phases.loaderStart) + 4} y={AXIS_H + 8}>{t('waterfall.loaderStart')}</text>
+                      </g>
                     )}
-                    {row.precision !== 'estimated' && segments.map((segment, segmentIndex) => {
-                      const from = x(segment.from)
-                      const to = x(segment.to)
-                      const barWidth = Math.max(segment.kind === 'own' ? 1.6 : 0.8, to - from)
-                      const slow = segment.kind === 'own' && rowOwn(row) > threshold
-                      const fill = segment.kind === 'wait'
-                        ? WORK_SOFT
-                        : slow
-                          ? 'var(--dsw-alias-state-error-primary, #d92d20)'
-                          : isCritical
-                            ? WORK
-                            : 'color-mix(in srgb, var(--dsw-alias-state-business-primary, #4C7DFF) 82%, transparent)'
-                      return (
-                        <rect
-                          key={segmentIndex}
-                          className="bm-wf-bar"
-                          x={from}
-                          y={y + 5}
-                          width={barWidth}
-                          height={ROW_H - 10}
-                          rx={4}
-                          fill={segment.exact ? fill : 'url(#bm-hatch)'}
-                          opacity={segment.exact ? (segment.kind === 'wait' ? 1 : isCritical ? 1 : 0.78) : 0.85}
-                          stroke={segment.exact ? 'none' : 'var(--dsw-alias-label-tertiary, #8a8a8e)'}
-                          strokeWidth={segment.exact ? 0 : 0.8}
-                          strokeDasharray={segment.exact ? undefined : '3 2'}
-                        />
-                      )
-                    })}
                   </g>
-                )
-              })}
-              <defs>
-                <pattern id="bm-hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
-                  <rect width="6" height="6" fill="color-mix(in srgb, var(--dsw-alias-label-tertiary, #8a8a8e) 14%, transparent)" />
-                  <line x1="0" y1="0" x2="0" y2="6" stroke="var(--dsw-alias-label-tertiary, #8a8a8e)" strokeWidth="1" />
-                </pattern>
-              </defs>
-            </svg>
+                  {rows.map((row, index) => {
+                    const y = AXIS_H + index * ROW_H
+                    const segments = segmentsOf(row)
+                    const isCritical = critical.has(row.id)
+                    return (
+                      <g key={row.id} className={`bm-wf-row${selectedId === row.id ? ' active' : ''}`}>
+                        {row.precision === 'estimated' && (
+                          <rect
+                            className="bm-wf-bar"
+                            x={x(rowMountWindow(row)[0])}
+                            y={y + ROW_H / 2 - 3}
+                            width={Math.max(2, x(rowEnd(row) ?? 0) - x(rowMountWindow(row)[0]))}
+                            height={6}
+                            rx={3}
+                            fill="url(#bm-hatch)"
+                            stroke="var(--dsw-alias-label-tertiary, #8a8a8e)"
+                            strokeWidth={0.8}
+                            strokeDasharray="3 2"
+                          />
+                        )}
+                        {row.precision !== 'estimated' && segments.map((segment, segmentIndex) => {
+                          const from = x(segment.from)
+                          const to = x(segment.to)
+                          const barWidth = Math.max(segment.kind === 'own' ? 1.6 : 0.8, to - from)
+                          const slow = segment.kind === 'own' && rowOwn(row) > threshold
+                          const fill = segment.kind === 'wait'
+                            ? WORK_SOFT
+                            : slow
+                              ? 'var(--dsw-alias-state-error-primary, #d92d20)'
+                              : isCritical
+                                ? WORK
+                                : 'color-mix(in srgb, var(--dsw-alias-state-business-primary, #4C7DFF) 82%, transparent)'
+                          return (
+                            <rect
+                              key={segmentIndex}
+                              className="bm-wf-bar"
+                              x={from}
+                              y={y + 5}
+                              width={barWidth}
+                              height={ROW_H - 10}
+                              rx={4}
+                              fill={segment.exact ? fill : 'url(#bm-hatch)'}
+                              opacity={segment.exact ? (segment.kind === 'wait' ? 1 : isCritical ? 1 : 0.78) : 0.85}
+                              stroke={segment.exact ? 'none' : 'var(--dsw-alias-label-tertiary, #8a8a8e)'}
+                              strokeWidth={segment.exact ? 0 : 0.8}
+                              strokeDasharray={segment.exact ? undefined : '3 2'}
+                            />
+                          )
+                        })}
+                        {/* The hit rect stays on top: a row's bar is a picture, not a control. */}
+                        <rect
+                          className="bm-wf-hit"
+                          x={0}
+                          y={y}
+                          width={Math.max(1, width)}
+                          height={ROW_H}
+                          onClick={() => onSelect(row)}
+                          onMouseEnter={event => placeTip(event.clientX, event.clientY, row)}
+                          onMouseMove={event => placeTip(event.clientX, event.clientY, row)}
+                          onMouseLeave={() => setHover(null)}
+                        />
+                      </g>
+                    )
+                  })}
+                  <defs>
+                    <pattern id="bm-hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+                      <rect width="6" height="6" fill="color-mix(in srgb, var(--dsw-alias-label-tertiary, #8a8a8e) 14%, transparent)" />
+                      <line x1="0" y1="0" x2="0" y2="6" stroke="var(--dsw-alias-label-tertiary, #8a8a8e)" strokeWidth="1" />
+                    </pattern>
+                  </defs>
+                </svg>
+              </div>
+            </div>
           </div>
-        </div>
-      </div>
-      <div className={`bm-tip${hover === null ? '' : ' show'}`} style={{ left: hover?.left ?? 0, top: (hover?.top ?? 0) + 18 }}>
+      <div className={`bm-tip${hover === null ? '' : ' show'}`} style={{ left: hover?.left ?? 0, top: hover?.top ?? 0 }}>
         {hover !== null && <TooltipBody row={hover.row} t={t} />}
       </div>
     </div>
@@ -374,21 +413,23 @@ export function Ranking(props: {
   threshold: number
   critical: Set<string>
   selectedId: string | null
+  scope: RowScope
   onSelect: (row: RowLike) => void
 }): JSX.Element {
-  const { rows, t, threshold, critical, selectedId, onSelect } = props
+  const { rows, t, threshold, critical, selectedId, scope, onSelect } = props
   const [by, setBy] = useState<'own' | 'total'>('own')
   const ranked = useMemo(() => rows
-    .filter(row => row.status !== 'disabled')
+    .filter(row => row.status !== 'disabled' && inScope(row, scope))
     .map(row => ({ row, value: by === 'own' ? rowOwn(row) : rowTotal(row) }))
     .sort((left, right) => right.value - left.value)
-    .slice(0, 10), [rows, by])
+    .slice(0, 10), [rows, by, scope])
   const max = Math.max(1, ranked[0]?.value ?? 1)
 
   return (
     <>
       <div className="bm-card-head">
         <div className="bm-card-title">{t('ranking.title')}</div>
+        {scope !== 'all' && <div className="bm-card-hint">{t(`filter.${scope}`)}</div>}
         <div className="bm-card-tools">
           <div className="bm-seg">
             <button type="button" aria-pressed={by === 'own'} onClick={() => setBy('own')}>{t('ranking.own')}</button>
@@ -438,19 +479,9 @@ export function Trend(props: { boots: readonly BootRecord[]; t: TFn }): JSX.Elem
   const order = useMemo(() => boots.slice().reverse(), [boots])
   const series = useMemo(() => trendSeries(boots, 5), [boots])
   const totals = order.map(record => record.totalMs ?? 0)
-  const max = Math.max(1, ...totals)
-  const innerW = Math.max(1, width - pad.left - pad.right)
-  const innerH = height - pad.top - pad.bottom
-  const step = order.length > 1 ? innerW / (order.length - 1) : 0
-  const xAt = (index: number): number => pad.left + (order.length > 1 ? index * step : innerW / 2)
-  const yAt = (value: number): number => pad.top + innerH - (value / max) * innerH
-  const ticks = niceTicks(max, 3)
 
   const stacks: number[][] = []
   const cumulative = new Array(order.length).fill(0)
-  for (const entry of series) {
-    cumulative.push(0)
-  }
   for (let seriesIndex = 0; seriesIndex < series.length; seriesIndex += 1) {
     const values = series[seriesIndex].values
     const lower = [...cumulative.slice(0, order.length)]
@@ -459,6 +490,14 @@ export function Trend(props: { boots: readonly BootRecord[]; t: TFn }): JSX.Elem
     }
     stacks.push(lower)
   }
+
+  const max = Math.max(1, ...totals, ...cumulative.slice(0, order.length))
+  const innerW = Math.max(1, width - pad.left - pad.right)
+  const innerH = height - pad.top - pad.bottom
+  const step = order.length > 1 ? innerW / (order.length - 1) : 0
+  const xAt = (index: number): number => pad.left + (order.length > 1 ? index * step : innerW / 2)
+  const yAt = (value: number): number => pad.top + innerH - (value / max) * innerH
+  const ticks = niceTicks(max, 3)
 
   const line = totals.map((value, index) => `${index === 0 ? 'M' : 'L'}${xAt(index).toFixed(1)},${yAt(value).toFixed(1)}`).join(' ')
 

@@ -123,6 +123,31 @@ export function niceTicks(max: number, target = 5): number[] {
 /** How the waterfall maps time to pixels. `sqrt` only compresses the view. */
 export type ScaleMode = 'linear' | 'sqrt'
 
+/** Which plugin family a row belongs to. */
+export type RowScope = 'all' | 'official' | 'third'
+
+/** How the waterfall orders its rows. */
+export type RowSort = 'boot' | 'own' | 'total' | 'wait' | 'name'
+
+/**
+ * Classify one row by the package specifier it was loaded from.
+ *
+ * DSH's shipped bundles live under `@deepseek-ai/`; cordis' own framework rows
+ * (`cordis:include`, `cordis:group`, `cordis`) carry no package scope but come
+ * with the Harness just the same, so both are official. Everything else — a
+ * local path, a registry name, an experimental checkout — is third-party. The
+ * label describes where the row came from, not who wrote it.
+ */
+export function scopeOf(row: RowLike): 'official' | 'third' {
+  const name = row.name ?? ''
+  return name.startsWith('@deepseek-ai/') || name === 'cordis' || name.startsWith('cordis:') ? 'official' : 'third'
+}
+
+/** Whether a row belongs to the selected scope. */
+export function inScope(row: RowLike, scope: RowScope): boolean {
+  return scope === 'all' || scopeOf(row) === scope
+}
+
 /**
  * A normalized position function (`0..1`) for one axis.
  * Sqrt mode keeps a 4.5s row dominant while still giving 5ms rows a visible bar;
@@ -215,15 +240,38 @@ export function compare(total: number | null, baseline: number | null, ratio: nu
  * Split the rows into the waterfall's drawable bars.
  * Rows without a usable end are dropped: they have nothing to measure.
  */
-export function waterfallRows(rows: readonly RowLike[]): RowLike[] {
-  return rows
-    .filter(row => row.status !== 'disabled' && rowEnd(row) !== null)
-    .slice()
-    .sort((left, right) => {
-      const byMount = rowMount(left) - rowMount(right)
-      if (Math.abs(byMount) > 0.5) return byMount
-      return rowOwn(right) - rowOwn(left)
-    })
+export function waterfallRows(rows: readonly RowLike[], options: { scope?: RowScope; sort?: RowSort } = {}): RowLike[] {
+  const { scope = 'all', sort = 'boot' } = options
+  const visible = rows.filter(row => row.status !== 'disabled' && rowEnd(row) !== null && inScope(row, scope))
+  return sortRows(visible, sort)
+}
+
+/**
+ * Order the visible rows for the waterfall.
+ *
+ * `boot` keeps the timeline order (mount time, then the heavier row first when
+ * two rows mounted together) so the chart still reads top-to-bottom as the boot
+ * happened. The other orders answer "what cost the most" without moving the
+ * bars: every bar keeps its real time position on the axis.
+ */
+export function sortRows(rows: readonly RowLike[], sort: RowSort): RowLike[] {
+  const sorted = rows.slice()
+  switch (sort) {
+    case 'own':
+      return sorted.sort((left, right) => rowOwn(right) - rowOwn(left) || rowMount(left) - rowMount(right))
+    case 'total':
+      return sorted.sort((left, right) => rowTotal(right) - rowTotal(left) || rowOwn(right) - rowOwn(left))
+    case 'wait':
+      return sorted.sort((left, right) => (rowWait(right) ?? -1) - (rowWait(left) ?? -1) || rowOwn(right) - rowOwn(left))
+    case 'name':
+      return sorted.sort((left, right) => left.short.localeCompare(right.short) || rowMount(left) - rowMount(right))
+    default:
+      return sorted.sort((left, right) => {
+        const byMount = rowMount(left) - rowMount(right)
+        if (Math.abs(byMount) > 0.5) return byMount
+        return rowOwn(right) - rowOwn(left)
+      })
+  }
 }
 
 /** Top rows by mean own cost across the loaded boots, for the stacked trend. */

@@ -9,14 +9,25 @@
  */
 export const STYLES = `
 .bm-page {
-  container-type: inline-size;
-  position: relative;
-  min-height: 100%;
+  /* The main panel is a fixed-height flex column with overflow hidden, so the
+     page owns the scroll: without this the lower cards are clipped and no
+     scrollbar appears. */
+  box-sizing: border-box;
+  height: 100%;
+  /* A flex item's automatic minimum size is its content; without this the page
+     would grow past the panel instead of scrolling inside it. */
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
   padding: 20px 24px 48px;
   color: var(--dsw-alias-label-primary, #1d1d1f);
   background: var(--dsw-alias-bg-layer-2, transparent);
 }
-.bm-inner { max-width: 1180px; margin: 0 auto; display: flex; flex-direction: column; gap: 14px; }
+/* The query container sits on the content column: container-type makes an
+   element the containing block for fixed descendants, and the drawer must stay
+   fixed to the viewport while this page scrolls. */
+.bm-inner { container-type: inline-size; max-width: 1180px; margin: 0 auto; display: flex; flex-direction: column; gap: 14px; }
 .bm-mono { font-variant-numeric: tabular-nums; font-feature-settings: "tnum" 1; }
 
 .bm-head { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px 16px; }
@@ -89,8 +100,9 @@ export const STYLES = `
 .bm-wf-scroll { max-height: min(58vh, 560px); overflow: auto; padding: 0 14px 10px; scrollbar-width: thin; }
 .bm-wf-grid { display: grid; grid-template-columns: 188px minmax(0, 1fr); column-gap: 10px; align-items: stretch; }
 .bm-wf-labels { display: flex; flex-direction: column; }
-.bm-wf-label { display: flex; align-items: center; gap: 6px; height: 20px; font-size: 11.5px; color: var(--dsw-alias-label-secondary, #515154); overflow: hidden; }
+.bm-wf-label { display: flex; align-items: center; gap: 6px; height: 20px; padding: 0 3px; border-radius: 4px; font-size: 11.5px; color: var(--dsw-alias-label-secondary, #515154); overflow: hidden; cursor: pointer; }
 .bm-wf-label span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bm-wf-label:hover, .bm-wf-label.active { background: var(--dsw-alias-interactive-bg-hover, rgba(0,0,0,0.04)); }
 .bm-wf-label.critical { color: var(--dsw-alias-label-primary, #1d1d1f); font-weight: 600; }
 .bm-wf-label.estimated span { opacity: 0.72; }
 .bm-wf-dot { width: 5px; height: 5px; border-radius: 50%; flex: none; background: transparent; }
@@ -98,9 +110,9 @@ export const STYLES = `
 .bm-wf-track { position: relative; }
 .bm-wf-axis { height: 22px; position: sticky; top: 0; z-index: 2; background: var(--dsw-alias-bg-layer-1, #fff); }
 .bm-wf-row { height: 20px; position: relative; }
-.bm-wf-hit { position: absolute; inset: 0; cursor: pointer; border-radius: 4px; }
-.bm-wf-row:hover .bm-wf-hit, .bm-wf-row.active .bm-wf-hit { background: var(--dsw-alias-interactive-bg-hover, rgba(0,0,0,0.04)); }
-.bm-wf-bar { transform-box: fill-box; transform-origin: left center; animation: bm-grow var(--ds-transition-duration, 220ms) var(--ds-ease-in-out, ease) both; }
+.bm-wf-hit { fill: transparent; cursor: pointer; }
+.bm-wf-row:hover .bm-wf-hit, .bm-wf-row.active .bm-wf-hit { fill: var(--dsw-alias-interactive-bg-hover, rgba(0,0,0,0.04)); }
+.bm-wf-bar { pointer-events: none; transform-box: fill-box; transform-origin: left center; animation: bm-grow var(--ds-transition-duration, 220ms) var(--ds-ease-in-out, ease) both; }
 .bm-wf-tick { stroke: var(--dsw-alias-border-l2, rgba(0,0,0,0.1)); stroke-width: 1; }
 .bm-wf-gridline { stroke: var(--dsw-alias-border-l2, rgba(0,0,0,0.08)); stroke-width: 1; stroke-dasharray: 2 4; }
 .bm-wf-now { stroke: var(--dsw-alias-label-tertiary, #8a8a8e); stroke-width: 1; stroke-dasharray: 3 3; }
@@ -145,7 +157,13 @@ export const STYLES = `
 .bm-legend-stack i { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 4px; }
 
 .bm-drawer {
-  position: fixed; z-index: 40; top: 0; right: 0; bottom: 0; width: 376px; max-width: 92vw;
+  position: fixed; z-index: 40;
+  /* Start below the desktop caption row: the drawer's close button must not
+     overlap the window controls, and the drawer must not cover them. Fullscreen
+     reports a zero chrome top, and the Web defines neither variable, so the
+     drawer still reaches the top edge there. */
+  top: var(--dsh-frame-chrome-top, var(--dsh-frame-top-clearance, 0px));
+  right: 0; bottom: 0; width: 376px; max-width: 92vw;
   background: var(--dsw-alias-bg-layer-1, #fff);
   border-left: 1px solid var(--dsw-alias-border-l2, rgba(0,0,0,0.12));
   box-shadow: -12px 0 32px rgba(0,0,0,0.12);
@@ -199,9 +217,11 @@ export const STYLES = `
   .bm-skel i { animation: none; }
 }
 @container (max-width: 640px) {
-  .bm-page { padding: 14px 14px 32px; }
   .bm-wf-grid { grid-template-columns: 132px minmax(0, 1fr); }
   .bm-rank-row { grid-template-columns: 110px minmax(0, 1fr) 52px; }
+}
+@media (max-width: 720px) {
+  .bm-page { padding: 14px 14px 32px; }
   .bm-drawer { width: 100%; max-width: 100%; }
 }
 `

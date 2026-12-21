@@ -18,7 +18,13 @@ preset hook. The model cannot see it.
   median of the last ten boots, slowest row, row counts, this plugin's own
   cost), a boot waterfall with *waiting for dependencies* and *own work* as two
   segments per row, the critical chain highlighted, a Top-10 ranking, a trend
-  chart, and a per-row history drawer.
+  chart, and a per-row history drawer. Click the row's label or its bar to open
+  the drawer; click anywhere outside it (or press Esc) to close it.
+- **Filter and order the waterfall**: *All / Official / Third-party* narrows the
+  rows to DSH's `@deepseek-ai/` bundles and cordis' own `cordis:*` framework rows, or to
+  everything else, and the sort menu
+  orders them by boot order, own time, total time, dependency wait, or name.
+  The choice is remembered per browser.
 - **Plugins page → this bundle's card**: the last boot, the three slowest rows,
   and a button that opens the dashboard.
 - One JSONL record per boot in `~/.dsh/state/boot-meter/boots-<profile>.jsonl`,
