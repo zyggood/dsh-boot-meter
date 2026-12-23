@@ -1,6 +1,6 @@
 {
   "name": "dsh-boot-meter",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Records how long every DeepSeek Harness boot takes, which plugin rows spent that time, and shows it in a waterfall dashboard.",
   "license": "MIT",
   "author": "dsh-plugins-workspace",
