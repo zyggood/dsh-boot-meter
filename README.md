@@ -16,19 +16,24 @@ preset hook. The model cannot see it.
 
 ## What you get
 
-- **Sidebar → Boot timing**: a full dashboard. KPI row (total time against the
-  median of the last ten boots, slowest row, row counts, this plugin's own
-  cost), a boot waterfall with *waiting for dependencies* and *own work* as two
-  segments per row, the critical chain highlighted, a Top-10 ranking, a trend
-  chart, and a per-row history drawer. Click the row's label or its bar to open
-  the drawer; click anywhere outside it (or press Esc) to close it.
+- **Sidebar → Boot timing**: a full dashboard. KPI row (**Perceived boot**
+  against recent perceived boots when desktop shell or window-paint timing is
+  available — otherwise Host total — plus slowest row, row counts, and this
+  plugin's own cost with the Host plugins total), an **End-to-end breakdown**
+  3-segment bar (*Desktop shell* / *Host plugins* / *Window paint*), a boot
+  waterfall with *waiting for dependencies* and *own work* as two segments per
+  row, the critical chain highlighted, a Top-10 ranking, a trend chart (with a
+  dashed perceived-total line when available), and a per-row history drawer.
+  Click the row's label or its bar to open the drawer; click anywhere outside
+  it (or press Esc) to close it.
 - **Filter and order the waterfall**: *All / Official / Third-party* narrows the
   rows to DSH's `@deepseek-ai/` bundles and cordis' own `cordis:*` framework rows, or to
   everything else, and the sort menu
   orders them by boot order, own time, total time, dependency wait, or name.
   The choice is remembered per browser.
-- **Plugins page → this bundle's card**: the last boot, the three slowest rows,
-  and a button that opens the dashboard.
+- **Plugins page → this bundle's card**: the last perceived boot total (plus
+  the Host plugins duration when breakdown data exists), the three slowest
+  rows, and a button that opens the dashboard.
 - One JSONL record per boot in `~/.dsh/state/boot-meter/boots-<profile>.jsonl`,
   keeping the newest 50 by default.
 
@@ -81,6 +86,7 @@ are reported in the record's `notes`.
 
 | Time | Meaning | Precision |
 |---|---|---|
+| `phases.shellPreHostMs` | desktop shell pre-host window (Electron launch → Host start, probed asynchronously after `appReady`) | exact OS process start delta (Desktop only; `null` on Web/CLI) |
 | `phases.loaderStart` | Loader constructed | exact |
 | `phases.observedFrom` | this plugin's own mount | exact |
 | `phases.ready` | launcher committed readiness (`appReady`) | exact |
@@ -88,15 +94,16 @@ are reported in the record's `notes`.
 | row `applyStartAt` | the row stopped waiting and started | exact when observed, else range |
 | row `applyEndAt` | the row's callback settled | exact when observed |
 | `ownMs` / `waitMs` | callback time / dependency wait | exact, or a range when one side is a bound |
-| `phases.interfaceReadyAt` | a dashboard page reported in | exact host receive time |
+| `phases.interfaceReadyAt` | window first visible painted frame (auto-reported on `visibilitychange` + `rAF`, write-once) | exact host receive time |
 
 Every row carries `precision` (`exact` / `partial` / `estimated`) and the boot
 carries the worst of them. See `docs/DETAIL.md` §Limits for what this can never
 show.
 
-Measured on DSH 0.3.0-rc.4 (Windows, 281 rows): **1.8–4.2 ms** of startup-path
-work per boot, self-reported in every record. The dashboard shows that number
-as "this plugin's cost".
+Measured on DSH 0.3.0-rc.4 (Windows, 281–325 rows): **1.8–4.7 ms** of
+startup-path work per boot, self-reported in every record. The dashboard shows
+that number as "this plugin's cost". `lib/shell-start.js` is only dynamically
+imported **after** `appReady`, so it adds zero startup-path overhead.
 
 ## Host routes
 

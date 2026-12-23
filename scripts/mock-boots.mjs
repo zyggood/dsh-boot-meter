@@ -159,10 +159,11 @@ function boot(index) {
     electron: profile === 'desktop' ? '44.11.5' : null,
     totalMs: Math.round(totalMs * 10) / 10,
     phases: {
+      shellPreHostMs: profile === 'desktop' ? Math.round(jitter(4900, 600) * 10) / 10 : null,
       loaderStart: Math.round(jitter(500, 40) * 10) / 10,
       observedFrom: Math.round(jitter(3100, 120) * 10) / 10,
       ready: Math.round(totalMs * 10) / 10,
-      interfaceReadyAt: index === bootCount - 1 ? Math.round(totalMs * 10) / 10 + 820 : null,
+      interfaceReadyAt: index >= bootCount - 4 ? Math.round((totalMs + jitter(1900, 700)) * 10) / 10 : null,
     },
     blindWindowMs: Math.round(jitter(2600, 120) * 10) / 10,
     counts,
