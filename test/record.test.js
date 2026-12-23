@@ -49,6 +49,7 @@ test('buildBootRecord joins phases, counts, precision and the slowest three', ()
   assert.equal(record.kind, 'boot')
   assert.equal(record.totalMs, 8178.5)
   assert.equal(record.phases.ready, 8178.5)
+  assert.equal(record.phases.shellPreHostMs, null)
   assert.equal(record.blindWindowMs, 2585.1)
   assert.equal(record.counts.ok, 4)
   assert.equal(record.precision, 'exact')
@@ -78,11 +79,35 @@ test('an estimated row makes the record say so', () => {
   assert.equal(record.phases.loaderStart, null)
 })
 
-test('applyPatch merges an interface-ready moment without touching the boot line', () => {
-  const record = { bootId: 'b', phases: { ready: 100, interfaceReadyAt: null } }
-  const merged = applyPatch(record, { bootId: 'b', interfaceReadyAt: 8123.456, surface: 'web' })
-  assert.equal(merged.phases.interfaceReadyAt, 8123.5)
-  assert.equal(merged.surface, 'web')
+test('buildBootRecord stores rounded shellPreHostMs when provided', () => {
+  const record = buildBootRecord({
+    bootId: 'b3',
+    clock: CLOCK,
+    env: { dsh: '0.3.0-rc.4', profile: 'desktop', platform: 'win32', arch: 'x64', node: '24.22.3', electron: '44.11.5' },
+    phases: { shellPreHostMs: 5063.44, loaderStart: 600, observedFrom: 3000, ready: 12000, interfaceReadyAt: null },
+    rows: [row('a', 100)],
+    critical: { chain: ['a'], estimated: false, reasons: [] },
+    overheadMs: 1,
+    finalizeMs: 2,
+    warnings: [],
+  })
+  assert.equal(record.phases.shellPreHostMs, 5063.4)
+})
+
+test('applyPatch merges shellPreHostMs and preserves the first interfaceReadyAt', () => {
+  const record = { bootId: 'b', phases: { ready: 100, interfaceReadyAt: null, shellPreHostMs: null } }
+  const first = applyPatch(record, { bootId: 'b', interfaceReadyAt: 8123.456, surface: 'desktop' })
+  assert.equal(first.phases.interfaceReadyAt, 8123.5)
+  assert.equal(first.surface, 'desktop')
   assert.equal(record.phases.interfaceReadyAt, null, 'the original record is not mutated')
+
+  const second = applyPatch(first, { bootId: 'b', interfaceReadyAt: 27473, surface: 'web' })
+  assert.equal(second.phases.interfaceReadyAt, 8123.5, 'first window-ready timestamp must be preserved')
+  assert.equal(second.surface, 'desktop', 'first surface must be preserved')
+
+  const withShell = applyPatch(second, { bootId: 'b', shellPreHostMs: 5063.78 })
+  assert.equal(withShell.phases.shellPreHostMs, 5063.8)
+  assert.equal(withShell.phases.interfaceReadyAt, 8123.5)
+
   assert.equal(applyPatch(record, { bootId: 'other', interfaceReadyAt: 1 }), record)
 })

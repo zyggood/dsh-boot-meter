@@ -136,7 +136,15 @@ test('ROUTES.clientReady uses function bootId fallback and updates the record', 
   const payload = await res.json()
   assert.equal(payload.ok, true)
   assert.equal(payload.value.bootId, 'boot-2')
+  assert.equal(payload.value.recorded, true)
   assert.equal(typeof payload.value.interfaceReadyAt, 'number')
+
+  const secondRes = await handlers[ROUTES.clientReady](makeRequest({ bootId: 'boot-2', surface: 'desktop' }))
+  assert.equal(secondRes.status, 200)
+  const secondPayload = await secondRes.json()
+  assert.equal(secondPayload.ok, true)
+  assert.equal(secondPayload.value.recorded, false)
+  assert.equal(secondPayload.value.interfaceReadyAt, payload.value.interfaceReadyAt)
 
   const records = await store.readAll()
   const updated = records.find(r => r.bootId === 'boot-2')

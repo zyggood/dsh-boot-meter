@@ -39,7 +39,13 @@ export interface BootSummary {
   node: string
   electron: string | null
   totalMs: number | null
-  phases: { loaderStart: number | null; observedFrom: number | null; ready: number | null; interfaceReadyAt: number | null }
+  phases: {
+    shellPreHostMs?: number | null
+    loaderStart: number | null
+    observedFrom: number | null
+    ready: number | null
+    interfaceReadyAt: number | null
+  }
   counts: Record<string, number>
   precision: string
   overheadMs: number
@@ -76,6 +82,64 @@ export interface PluginAnswer {
   stats: { count: number; min: number; max: number; mean: number; median: number; p90: number } | null
   regression: { value: number; baseline: number; ratio: number; deltaMs: number; verdict: string } | null
   slowThresholdMs: number
+}
+
+/** Longest delay still worth calling "window ready"; a visit much later is not part of startup. */
+export const INTERFACE_WINDOW_MS = 60_000
+
+/** Round a finite duration to 0.1 ms. */
+function roundTenth(ms: number): number {
+  return Math.round(Math.max(0, ms) * 10) / 10
+}
+
+/** Time spent by the desktop shell before spawning the Host process, or `null`. */
+export function shellPreHostMs(record: Pick<BootSummary, 'phases'>): number | null {
+  const value = record.phases?.shellPreHostMs
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? roundTenth(value) : null
+}
+
+/** Time from Host start until the window first became visible, capped to the startup window. */
+export function windowReadyMs(record: Pick<BootSummary, 'phases'>): number | null {
+  const value = record.phases?.interfaceReadyAt
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= INTERFACE_WINDOW_MS
+    ? roundTenth(value)
+    : null
+}
+
+/** Time between Host `appReady` and the window first becoming visible, or `null`. */
+export function postReadyMs(record: Pick<BootSummary, 'phases' | 'totalMs'>): number | null {
+  const host = record.phases?.ready ?? record.totalMs
+  const win = windowReadyMs(record)
+  if (typeof host !== 'number' || !Number.isFinite(host) || win === null) return null
+  return roundTenth(win - host)
+}
+
+/** Full perceived boot duration (shell + Host + window paint), or `null` when only Host timing exists. */
+export function perceivedTotalMs(record: Pick<BootSummary, 'phases' | 'totalMs'>): number | null {
+  const host = record.phases?.ready ?? record.totalMs
+  if (typeof host !== 'number' || !Number.isFinite(host) || host < 0) return null
+  const shell = shellPreHostMs(record)
+  const post = postReadyMs(record)
+  if (shell === null && post === null) return null
+  return roundTenth((shell ?? 0) + host + (post ?? 0))
+}
+
+/** Three-segment breakdown of a boot record. */
+export interface BootBreakdown {
+  shellMs: number | null
+  hostMs: number | null
+  windowMs: number | null
+  perceivedMs: number | null
+}
+
+/** Extract the shell / Host / window breakdown for display. */
+export function bootBreakdown(record: Pick<BootSummary, 'phases' | 'totalMs'>): BootBreakdown {
+  const rawHost = record.phases?.ready ?? record.totalMs
+  const hostMs = typeof rawHost === 'number' && Number.isFinite(rawHost) && rawHost >= 0 ? roundTenth(rawHost) : null
+  const shellMs = shellPreHostMs(record)
+  const windowMs = postReadyMs(record)
+  const perceivedMs = perceivedTotalMs(record)
+  return { shellMs, hostMs, windowMs, perceivedMs }
 }
 
 /** Seconds below one minute, then `m:ss`, for a boot total. */
@@ -303,9 +367,22 @@ export function markdownReport(record: BootRecord, t: (key: string, params?: Rec
     .filter(row => row.status !== 'disabled')
     .sort((left, right) => rowOwn(right) - rowOwn(left))
     .slice(0, 10)
+  const breakdown = bootBreakdown(record)
+  const perceivedLine = breakdown.perceivedMs === null
+    ? []
+    : [
+      `- ${t('kpi.perceived')}: **${formatDuration(breakdown.perceivedMs)}** (`
+      + [
+        breakdown.shellMs !== null ? `${t('breakdown.shell')} ${formatDuration(breakdown.shellMs)}` : null,
+        breakdown.hostMs !== null ? `${t('breakdown.host')} ${formatDuration(breakdown.hostMs)}` : null,
+        breakdown.windowMs !== null ? `${t('breakdown.window')} ${formatDuration(breakdown.windowMs)}` : null,
+      ].filter(Boolean).join(' + ')
+      + ')',
+    ]
   const lines = [
     `## ${t('page.title')} — ${stampOf(record.startedAt)} (${record.profile ?? '?'}, DSH ${record.dsh ?? '?'})`,
     '',
+    ...perceivedLine,
     `- ${t('kpi.total')}: **${formatDuration(record.totalMs)}**`,
     `- ${t('kpi.rows')}: ${record.counts?.ok ?? 0}/${record.counts?.total ?? 0} (${record.counts?.failed ?? 0} failed)`,
     `- ${t('precision.exact')}/${t('precision.partial')}/${t('precision.estimated')}: ${record.counts?.exact ?? 0} / ${record.counts?.partial ?? 0} / ${record.counts?.estimated ?? 0}`,

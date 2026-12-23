@@ -9,9 +9,9 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 
 import { BootMeterError, fetchDetail, fetchList, fetchPlugin, reportClientReady } from './api'
-import { Kpis, Ranking, Sparkline, Trend, Waterfall, type TFn } from './charts'
+import { EndToEndBreakdown, Kpis, Ranking, Sparkline, Trend, Waterfall, type TFn } from './charts'
 import type { BootRecord, BootSummary, ListAnswer, PluginAnswer, RowLike, RowScope, RowSort } from './model'
-import { clockOf, formatDuration, formatMs, markdownReport, rowOwn, rowTotal, stampOf } from './model'
+import { clockOf, formatDuration, formatMs, markdownReport, perceivedTotalMs, rowOwn, rowTotal, stampOf } from './model'
 
 /** Slots this page is registered into, shared with `index.tsx`. */
 export const PANEL_ID = 'dsh-boot-meter'
@@ -264,7 +264,7 @@ export function makeDashboard(t: TFn, openPlugins: (packageName: string) => bool
             >
               {list.boots.map((entry: BootSummary) => (
                 <option key={entry.bootId} value={entry.bootId}>
-                  {stampOf(entry.startedAt)} · {formatDuration(entry.totalMs)}
+                  {stampOf(entry.startedAt)} · {formatDuration(perceivedTotalMs(entry) ?? entry.totalMs)}
                 </option>
               ))}
             </select>
@@ -276,6 +276,8 @@ export function makeDashboard(t: TFn, openPlugins: (packageName: string) => bool
           {notice !== null && <div className="bm-alert">{notice}</div>}
 
           <Kpis record={record} history={list.boots.slice(0, 11)} t={t} ratio={config.regressionRatio} formatDelta={ms => (ms >= 0 ? '+' : '-') + formatDuration(Math.abs(ms))} />
+
+          <EndToEndBreakdown record={record} t={t} />
 
           <div className="bm-card">
             <Waterfall

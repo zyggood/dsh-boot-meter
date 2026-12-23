@@ -14,6 +14,7 @@
 import en from '../locale/en.json'
 import zh from '../locale/zh.json'
 
+import { scheduleFirstVisibleReady } from './api'
 import { PanelIcon } from './Icon'
 import { MiniCard } from './MiniCard'
 import { makeDashboard } from './Dashboard'
@@ -77,6 +78,7 @@ function installStyles(): () => void {
 function apply(ctx: ClientContext): void {
   ctx.effect(installStyles, 'boot-meter: stylesheet')
   ctx.effect(() => ctx.locale.register(NS, DICTS), 'boot-meter: dictionaries')
+  ctx.effect(scheduleFirstVisibleReady, 'boot-meter: window ready')
 
   const t = ctx.locale.bind(NS)
 

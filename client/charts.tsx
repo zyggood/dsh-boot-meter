@@ -13,12 +13,14 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 
 import type { BootRecord, BootSummary, RowLike, ScaleMode } from './model'
 import {
+  bootBreakdown,
   compare,
   formatDuration,
   formatMs,
   inScope,
   median,
   niceTicks,
+  perceivedTotalMs,
   rowApplyStart,
   rowEnd,
   rowMount,
@@ -77,11 +79,8 @@ function areaColor(index: number): string {
 const WORK = 'var(--dsw-alias-state-business-primary, #4C7DFF)'
 const WORK_SOFT = 'color-mix(in srgb, var(--dsw-alias-state-business-primary, #4C7DFF) 24%, transparent)'
 
-/** Longest delay still worth calling "page ready"; a page opened much later is just a visit. */
-const INTERFACE_WINDOW_MS = 60_000
-
 /**
- * The KPI row: total (against the recent median), slowest row, counts, own cost.
+ * The KPI row: perceived (or host) total against the recent median, slowest row, counts, own cost.
  */
 export function Kpis(props: {
   record: BootRecord
@@ -91,13 +90,16 @@ export function Kpis(props: {
   formatDelta: (ms: number) => string
 }): JSX.Element {
   const { record, history, t, ratio, formatDelta } = props
+  const breakdown = bootBreakdown(record)
+  const usePerceived = breakdown.perceivedMs !== null
+  const currentTotal = usePerceived ? breakdown.perceivedMs : record.totalMs
   const priorTotals = history
     .filter(entry => entry.bootId !== record.bootId)
     .slice(0, 10)
-    .map(entry => entry.totalMs)
+    .map(entry => (usePerceived ? perceivedTotalMs(entry) : entry.totalMs))
     .filter((value): value is number => typeof value === 'number' && Number.isFinite(value))
   const baseline = median(priorTotals)
-  const delta = compare(record.totalMs, baseline, ratio)
+  const delta = compare(currentTotal, baseline, ratio)
   const arrow = delta === null ? null : delta.deltaMs > 0 ? 'up' : delta.deltaMs < 0 ? 'down' : 'flat'
   const slowest = record.slowest?.[0]
   const counts = record.counts ?? {}
@@ -105,9 +107,9 @@ export function Kpis(props: {
   return (
     <div className="bm-kpis">
       <div className="bm-kpi">
-        <div className="bm-kpi-label">{t('kpi.total')}</div>
+        <div className="bm-kpi-label">{t(usePerceived ? 'kpi.perceived' : 'kpi.total')}</div>
         <div className="bm-kpi-value bm-mono">
-          {formatDuration(record.totalMs)}
+          {formatDuration(currentTotal)}
           {arrow !== null && delta !== null
             ? <span className={`bm-delta ${arrow}`} title={t(`delta.${delta.verdict}`)}>{arrow === 'up' ? '↑' : arrow === 'down' ? '↓' : '↔'} {formatDelta(delta.deltaMs)}</span>
             : null}
@@ -115,7 +117,7 @@ export function Kpis(props: {
         <div className="bm-kpi-hint">
           {delta !== null
             ? t('kpi.compared', { count: priorTotals.length })
-            : t('kpi.totalHint')}
+            : t(usePerceived ? 'kpi.perceivedHint' : 'kpi.totalHint')}
         </div>
       </div>
       <div className="bm-kpi">
@@ -149,9 +151,61 @@ export function Kpis(props: {
           <small>ms</small>
         </div>
         <div className="bm-kpi-hint" title={t('kpi.overheadHint')}>
-          {typeof record.phases?.interfaceReadyAt === 'number' && record.phases.interfaceReadyAt <= INTERFACE_WINDOW_MS
-            ? `${t('kpi.interface')} · ${formatDuration(record.phases.interfaceReadyAt)}`
+          {usePerceived && breakdown.hostMs !== null
+            ? t('kpi.hostTotal', { time: formatDuration(breakdown.hostMs) })
             : t('kpi.overheadHint')}
+        </div>
+      </div>
+    </div>
+  )
+}
+
+/**
+ * Three-segment bar splitting perceived boot into desktop shell, Host plugins, and window paint.
+ */
+export function EndToEndBreakdown(props: { record: BootRecord; t: TFn }): JSX.Element | null {
+  const { record, t } = props
+  const { shellMs, hostMs, windowMs, perceivedMs } = bootBreakdown(record)
+  if (perceivedMs === null || hostMs === null || perceivedMs <= 0) return null
+
+  const segments: { key: 'shell' | 'host' | 'window'; label: string; ms: number }[] = []
+  if (shellMs !== null && shellMs > 0) {
+    segments.push({ key: 'shell', label: t('breakdown.shell'), ms: shellMs })
+  }
+  segments.push({ key: 'host', label: t('breakdown.host'), ms: hostMs })
+  if (windowMs !== null && windowMs > 0) {
+    segments.push({ key: 'window', label: t('breakdown.window'), ms: windowMs })
+  }
+
+  return (
+    <div className="bm-card">
+      <div className="bm-card-head">
+        <div className="bm-card-title">{t('breakdown.title')}</div>
+        <div className="bm-card-hint">{t('breakdown.hint')}</div>
+        <div className="bm-card-tools bm-mono" style={{ fontSize: 12.5, fontWeight: 600 }}>
+          {formatDuration(perceivedMs)}
+        </div>
+      </div>
+      <div className="bm-e2e">
+        <div className="bm-e2e-bar" role="img" aria-label={t('breakdown.title')}>
+          {segments.map(seg => (
+            <div
+              key={seg.key}
+              className={`bm-e2e-seg ${seg.key}`}
+              style={{ flexGrow: seg.ms, flexBasis: 0 }}
+              title={`${seg.label}: ${formatDuration(seg.ms)} (${Math.round((seg.ms / perceivedMs) * 100)}%)`}
+            />
+          ))}
+        </div>
+        <div className="bm-e2e-legend">
+          {segments.map(seg => (
+            <span key={seg.key} className="bm-e2e-item bm-mono">
+              <i className={seg.key} />
+              <span>{seg.label}</span>
+              <b>{formatDuration(seg.ms)}</b>
+              <small>{Math.round((seg.ms / perceivedMs) * 100)}%</small>
+            </span>
+          ))}
         </div>
       </div>
     </div>
@@ -479,6 +533,11 @@ export function Trend(props: { boots: readonly BootRecord[]; t: TFn }): JSX.Elem
   const order = useMemo(() => boots.slice().reverse(), [boots])
   const series = useMemo(() => trendSeries(boots, 5), [boots])
   const totals = order.map(record => record.totalMs ?? 0)
+  const perceivedValues = order.map(record => perceivedTotalMs(record))
+  const perceivedPoints = perceivedValues
+    .map((value, index) => (value === null ? null : { value, index }))
+    .filter((entry): entry is { value: number; index: number } => entry !== null)
+  const showPerceived = perceivedPoints.length >= 2
 
   const stacks: number[][] = []
   const cumulative = new Array(order.length).fill(0)
@@ -491,7 +550,12 @@ export function Trend(props: { boots: readonly BootRecord[]; t: TFn }): JSX.Elem
     stacks.push(lower)
   }
 
-  const max = Math.max(1, ...totals, ...cumulative.slice(0, order.length))
+  const max = Math.max(
+    1,
+    ...totals,
+    ...cumulative.slice(0, order.length),
+    ...(showPerceived ? perceivedPoints.map(point => point.value) : []),
+  )
   const innerW = Math.max(1, width - pad.left - pad.right)
   const innerH = height - pad.top - pad.bottom
   const step = order.length > 1 ? innerW / (order.length - 1) : 0
@@ -500,12 +564,16 @@ export function Trend(props: { boots: readonly BootRecord[]; t: TFn }): JSX.Elem
   const ticks = niceTicks(max, 3)
 
   const line = totals.map((value, index) => `${index === 0 ? 'M' : 'L'}${xAt(index).toFixed(1)},${yAt(value).toFixed(1)}`).join(' ')
+  const perceivedLine = perceivedPoints
+    .map((point, idx) => `${idx === 0 ? 'M' : 'L'}${xAt(point.index).toFixed(1)},${yAt(point.value).toFixed(1)}`)
+    .join(' ')
 
   return (
     <>
       <div className="bm-card-head">
         <div className="bm-card-title">{t('trend.title')}</div>
         <div className="bm-card-tools bm-legend">
+          {showPerceived && <span className="bm-chip perceived">{t('trend.perceived')}</span>}
           <span className="bm-chip">{t('trend.total')}</span>
         </div>
       </div>
@@ -536,7 +604,13 @@ export function Trend(props: { boots: readonly BootRecord[]; t: TFn }): JSX.Elem
                   ].join(' ')
                   return <path key={entry.id} className="area" d={path} fill={areaFill(seriesIndex)} stroke="none" />
                 })}
+                {showPerceived && <path className="line-perceived" d={perceivedLine} />}
                 <path className="line" d={line} />
+                {showPerceived && perceivedPoints.map(point => (
+                  <circle key={`p-${point.index}`} className="dot-perceived" cx={xAt(point.index)} cy={yAt(point.value)} r={order.length > 12 ? 1.8 : 2.6}>
+                    <title>{`${t('trend.perceived')}: ${formatDuration(point.value)} · ${order[point.index].bootId}`}</title>
+                  </circle>
+                ))}
                 {totals.map((value, index) => (
                   <circle key={index} className="dot" cx={xAt(index)} cy={yAt(value)} r={order.length > 12 ? 2 : 3}>
                     <title>{`${formatDuration(value)} · ${order[index].bootId}`}</title>

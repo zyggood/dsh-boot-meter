@@ -8,7 +8,18 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { inScope, scopeOf, sortRows, waterfallRows } from '../client/model.ts'
+import {
+  bootBreakdown,
+  inScope,
+  markdownReport,
+  perceivedTotalMs,
+  postReadyMs,
+  scopeOf,
+  shellPreHostMs,
+  sortRows,
+  waterfallRows,
+  windowReadyMs,
+} from '../client/model.ts'
 
 /** Minimum row shape the ordering helpers read. */
 function row(overrides) {
@@ -96,4 +107,75 @@ test('name order is stable for equal labels', () => {
     row({ id: 'a-earlier', short: 'alpha', mountAt: 10 }),
   ]
   assert.deepEqual(sortRows(rows, 'name').map(entry => entry.id), ['a-earlier', 'a', 'z'])
+})
+
+test('perceived boot breakdown handles desktop, web, and legacy records', () => {
+  const desktop = {
+    totalMs: 12092.5,
+    phases: { shellPreHostMs: 5063.3, loaderStart: 664.6, observedFrom: 3797.7, ready: 12092.5, interfaceReadyAt: 14008.7 },
+  }
+  assert.equal(shellPreHostMs(desktop), 5063.3)
+  assert.equal(windowReadyMs(desktop), 14008.7)
+  assert.equal(postReadyMs(desktop), 1916.2)
+  assert.equal(perceivedTotalMs(desktop), 19072)
+  assert.deepEqual(bootBreakdown(desktop), {
+    shellMs: 5063.3,
+    hostMs: 12092.5,
+    windowMs: 1916.2,
+    perceivedMs: 19072,
+  })
+
+  const web = {
+    totalMs: 8000,
+    phases: { loaderStart: 500, observedFrom: 2500, ready: 8000, interfaceReadyAt: 8500 },
+  }
+  assert.deepEqual(bootBreakdown(web), {
+    shellMs: null,
+    hostMs: 8000,
+    windowMs: 500,
+    perceivedMs: 8500,
+  })
+
+  const legacy = {
+    totalMs: 9000,
+    phases: { loaderStart: 500, observedFrom: 2500, ready: 9000, interfaceReadyAt: null },
+  }
+  assert.equal(perceivedTotalMs(legacy), null)
+
+  const lateVisit = {
+    totalMs: 9000,
+    phases: { loaderStart: 500, observedFrom: 2500, ready: 9000, interfaceReadyAt: 95_000 },
+  }
+  assert.equal(windowReadyMs(lateVisit), null)
+  assert.equal(perceivedTotalMs(lateVisit), null)
+
+  const report = markdownReport(
+    {
+      kind: 'boot',
+      schema: 1,
+      bootId: 'b1',
+      startedAt: '2026-12-23T07:40:57.451Z',
+      dsh: '0.3.0-rc.4',
+      profile: 'desktop',
+      platform: 'win32',
+      arch: 'x64',
+      node: '24',
+      electron: '44',
+      counts: { ok: 1, total: 1, failed: 0, exact: 1, partial: 0, estimated: 0 },
+      precision: 'exact',
+      overheadMs: 5.6,
+      finalizeMs: 242.2,
+      blindWindowMs: 3133.1,
+      criticalPath: ['include:rea-mcp'],
+      criticalEstimated: false,
+      slowest: [],
+      notes: [],
+      rows: [row({ id: 'include:rea-mcp', ownMs: 7300, totalMs: 7350 })],
+      ...desktop,
+    },
+    key => key,
+    300,
+  )
+  assert.match(report, /kpi\.perceived: \*\*19\.07s\*\*/)
+  assert.match(report, /breakdown\.shell 5\.06s \+ breakdown\.host 12\.09s \+ breakdown\.window 1\.92s/)
 })
