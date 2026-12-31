@@ -19,7 +19,7 @@
 ## 安装
 
 ```sh
-dsh plugin install dsh-boot-meter
+dsh plugin --profile web add dsh-boot-meter
 # 或者从本地目录：
 dsh plugin install file:/path/to/dsh-boot-meter
 ```
@@ -77,3 +77,7 @@ dsh plugin install file:/path/to/dsh-boot-meter
 
 `POST /api/dsh-boot-meter/{list,detail,plugin,client-ready}`，挂在 DSH 共享的
 `/api` 通道上，仅 owner peer 可访问，统一 `{ ok, value } | { ok: false, error }` 信封。
+
+## DSH Plugin 收录声明
+
+本项目授权 [DSH Plugin](https://dsh-plugin.org/) 收录本仓库，并在该站展示插件信息。

@@ -40,7 +40,7 @@ preset hook. The model cannot see it.
 ## Install
 
 ```sh
-dsh plugin install dsh-boot-meter          # registry
+dsh plugin --profile web add dsh-boot-meter          # registry
 # or, from a checkout:
 dsh plugin install file:/path/to/dsh-boot-meter
 ```
@@ -109,3 +109,7 @@ imported **after** `appReady`, so it adds zero startup-path overhead.
 
 `POST /api/dsh-boot-meter/{list,detail,plugin,client-ready}` on DSH's shared
 `/api` channel, owner-peer only, `{ ok, value } | { ok: false, error }` envelope.
+
+## DSH Plugin Listing Authorization
+
+本项目授权 [DSH Plugin](https://dsh-plugin.org/) 收录本仓库，并在该站展示插件信息。
